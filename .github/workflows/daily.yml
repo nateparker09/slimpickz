@@ -1,7 +1,7 @@
 name: Play of the day
 on:
   schedule:
-    - cron: "7 16 * * *"    # 11:07 AM ET: pick the play
+    - cron: "17 15 * * *"   # 10:17 AM ET: pick the play (GitHub often runs late)
     - cron: "37 21 * * *"   # 4:37 PM ET: refresh injuries, no odds check
   push:                     # any change goes live by itself, with no odds check
     branches: [main]
