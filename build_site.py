@@ -22,6 +22,7 @@ import graphic
 HERE = os.path.dirname(os.path.abspath(__file__))
 HISTORY = os.path.join(HERE, "history.json")
 OUT = os.path.join(HERE, "public", "index.html")
+MIN_COMPARE = 5  # the play of the day needs at least this many other books to compare against
 ET = ZoneInfo("America/New_York")
 SITE = "https://nateparker09.github.io/slimpickz/"  # change this if you get your own domain
 BOOK_NAMES = {"draftkings": "DraftKings", "fanduel": "FanDuel", "betmgm": "BetMGM",
@@ -70,7 +71,13 @@ def choose(con):
     for note in res["problems"]:
         print("Problem -", note)
     print(f"{res['games']} games checked, credits left: {res['credits_left']}")
-    for p in res["picks"][:3]:
+    # Rank by the lower of the two edges (market and Pinnacle), so a pick has to
+    # look good both ways to be the play of the day.
+    strong = sorted((p for p in res["picks"] if p["books_compared"] >= MIN_COMPARE),
+                    key=lambda p: -min(p["edge"], p["pinnacle_edge"]))
+    thin = [{**p, "why_not": "too few books to compare"} for p in res["picks"]
+            if p["books_compared"] < MIN_COMPARE]
+    for p in strong[:3]:
         ok, text = writeup(con, p)
         if not ok:
             print("Research said skip:", p["bet"])
@@ -78,11 +85,13 @@ def choose(con):
         away, home = p["game"].split(" @ ", 1)
         return {**{k: p[k] for k in ("event_id", "sport", "game", "commence", "market", "pick",
                                      "point", "bet", "book", "price", "fair", "edge",
-                                     "pinnacle_edge", "books_compared")},
+                                     "pinnacle_edge", "pinnacle_prob", "books_compared",
+                                     "next_best")},
+                "cleared": len(strong),
                 "home": home, "away": away, "text": text, "result": None,
                 "worst": worst_price(min(p["fair"], p["pinnacle_prob"]))}, res["games"], []
     near = [{**{k: e[k] for k in ("bet", "price", "book", "game")}, "why": e["why_not"]}
-            for e in res["leans"] if not e["suspicious"]][:3]
+            for e in thin + res["leans"] if not e["suspicious"]][:3]
     return None, res["games"], near
 
 
@@ -147,6 +156,37 @@ def near_misses(day):
             f"don't count toward the record.</p><ul>{items}</ul></div>")
 
 
+def why(day):
+    """Plain-English case for the play, built only from the numbers that picked it."""
+    p = day["play"]
+    book = BOOK_NAMES.get(p["book"], p["book"])
+    need = 1 / ba.to_decimal(p["price"])
+    points = []
+    if p.get("next_best"):
+        price, other = p["next_best"].split(" at ")
+        mine, theirs = ba.to_decimal(p["price"]), ba.to_decimal(float(price))
+        if mine > theirs:
+            points.append(("Best price", f"{book} has it at {ba.fmt(p['price'])}. The next best NC book we check is "
+                                         f"{BOOK_NAMES.get(other, other)} at {price}."))
+    points.append(("The math works", f"At this price it has to win {need:.1%} of the time to break even. Prices at "
+                   f"{p['books_compared']} other books say it wins about {p['fair']:.1%}. If that's right, "
+                   f"it's worth about ${p['edge'] * 100:.2f} per $100 bet over the long run."))
+    if p.get("pinnacle_prob"):
+        points.append(("The sharp book agrees", f"Pinnacle, the book pros watch most, makes it {p['pinnacle_prob']:.1%} "
+                       "on its own. That still beats the break-even number."))
+    if p.get("cleared"):
+        n = p["cleared"]
+        points.append(("Why this one", f"We checked {day['games']} games and " + (
+            "this was the only bet that passed every test." if n == 1 else
+            f"{n} bets passed every test. This one held up best when we used the lower of our two estimates.")))
+    risk = f"It still loses about {round((1 - p['fair']) * 100)} times out of 100."
+    if not p["text"]:
+        risk += " This pick is based on prices only, so check injuries and lineups before you bet."
+    points.append(("What could go wrong", risk))
+    items = "".join(f"<dt>{t}</dt><dd>{escape(d)}</dd>" for t, d in points)
+    return f'<div class="why"><h2>Why this is the play</h2><dl>{items}</dl></div>'
+
+
 def slims_take(day):
     if not day.get("take"):
         return ""
@@ -176,15 +216,13 @@ def hero(day):
     start = ba.parse_time(p["commence"]).astimezone(ET)
     size = "short" if len(p["bet"]) <= 12 else "mid" if len(p["bet"]) <= 24 else "long"
     bet = headline(p)
-    need = 1 / ba.to_decimal(p["price"])
     text = f'<p class="text">{escape(p["text"])}</p>' if p["text"] else ""
     return f"""<section class="play">
   <div>
     <h1 class="{size}">{escape(bet)}</h1>
     {slims_take(day)}
     {text}
-    <p class="text">This price needs to win {need:.0%} of the time to break even. We make it {p['fair']:.0%},
-    based on {p['books_compared']} other sportsbooks. It also beats the number at Pinnacle, the book pros watch most.</p>
+    {why(day)}
   </div>
   <div class="slip">
     <p class="big">{ba.fmt(p['price'])}</p>
@@ -285,6 +323,7 @@ button.stamp:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
 .stamp{animation:thump .35s ease-in 1.8s backwards}}
 @keyframes print{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
 @keyframes thump{from{transform:rotate(-5deg) scale(2.6);opacity:0}}
+.why{margin-top:2.4rem;max-width:38rem}.why dl{border:0;margin-top:.6rem}.why dt{font-size:1.0625rem;font-weight:800;border-top:1px solid #12234f55;padding-top:.9rem}.why dd{font-weight:500;border:0;padding-bottom:.9rem}
 .near{margin-top:3.5rem;max-width:36rem}.near ul{list-style:none;padding:0;margin-top:1rem}.near li{padding:.8rem 0;border-top:1px solid #12234f55}
 .count{font-weight:800;font-size:1.25rem;margin-top:1.2rem;font-variant-numeric:tabular-nums}
 .save{display:block;margin-top:1rem;background:var(--ink);color:#fff;font-weight:700;text-align:center;text-decoration:none;padding:.8rem}
@@ -327,7 +366,7 @@ td:first-child{white-space:nowrap}
 footer{margin-top:3rem;font-size:.9375rem;max-width:42rem}
 footer a{color:inherit}a:focus-visible{outline:3px solid;outline-offset:3px}
 .notice{background:var(--ink);color:#fff;padding:.7rem 1rem;margin-top:1rem;font-weight:700}
-@media(max-width:50rem){header{flex-wrap:wrap}.date{width:100%;margin:0}.play{grid-template-columns:1fr}.slip{max-width:21rem}}
+@media(max-width:50rem){header{flex-wrap:wrap}.date{width:100%;margin:0}.play{grid-template-columns:1fr}.slip{max-width:21rem;width:100%;order:1}.play>div:first-child{display:contents}.play .why,.play .near{order:2;margin-top:0}.play .take,.play .text{margin-top:0}}
 """
 
 
@@ -430,7 +469,8 @@ def sample_days():
     days.append({"date": now.date().isoformat(), "at": now.isoformat(), "games": 75, "play": {
         **base, "market": "h2h", "bet": "Drake Bulldogs ML", "pick": "Drake Bulldogs", "price": -172,
         "fair": .6456, "home": "Indiana St Sycamores", "away": "Drake Bulldogs",
-        "commence": tip.isoformat(), "result": None},
+        "commence": tip.isoformat(), "result": None,
+        "pinnacle_prob": .6406, "next_best": "-190 at betmgm", "cleared": 1},
         "take": "Sample take: this is where you talk your talk."})
     return days
 
