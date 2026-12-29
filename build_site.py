@@ -5,7 +5,7 @@ Picks the play of the day and builds the SlimPickz page.
   python build_site.py            real run (needs ODDS_API_KEY)
   python build_site.py --sample   sample page, no key needed
 
-Writes public/index.html. Every play is saved in history.json, wins and losses.
+Writes public/index.html and public/pick.png. Every play is saved in history.json, wins and losses.
 """
 import json
 import math
@@ -16,11 +16,13 @@ from html import escape
 from zoneinfo import ZoneInfo
 
 import betagent as ba
+import graphic
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HISTORY = os.path.join(HERE, "history.json")
 OUT = os.path.join(HERE, "public", "index.html")
 ET = ZoneInfo("America/New_York")
+SITE = "https://nateparker09.github.io/slimpickz/"  # change this if you get your own domain
 BOOK_NAMES = {"draftkings": "DraftKings", "fanduel": "FanDuel", "betmgm": "BetMGM",
               "espnbet": "theScore Bet", "williamhill_us": "Caesars", "fanatics": "Fanatics"}
 
@@ -77,8 +79,10 @@ def choose(con):
                                      "point", "bet", "book", "price", "fair", "edge",
                                      "pinnacle_edge", "books_compared")},
                 "home": home, "away": away, "text": text, "result": None,
-                "worst": worst_price(min(p["fair"], p["pinnacle_prob"]))}, res["games"]
-    return None, res["games"]
+                "worst": worst_price(min(p["fair"], p["pinnacle_prob"]))}, res["games"], []
+    near = [{**{k: e[k] for k in ("bet", "price", "book", "game")}, "why": e["why_not"]}
+            for e in res["leans"] if not e["suspicious"]][:3]
+    return None, res["games"], near
 
 
 def settle(days):
@@ -99,6 +103,7 @@ def settle(days):
                 s = {x["name"]: float(x["score"]) for x in g["scores"]}
                 if p["home"] in s and p["away"] in s:
                     p["result"] = ba.grade(p, s[p["home"]], s[p["away"]])
+                    p["score"] = f"{p['away']} {s[p['away']]:g}, {p['home']} {s[p['home']]:g}"
 
 
 # ---------------------------------------------------------------- the page
@@ -115,19 +120,44 @@ def day_name(iso):
     return f"{d:%a, %b} {d.day}"
 
 
+def headline(p):
+    if not p:
+        return "No play today"
+    return p["bet"][:-3] + " to win" if p["market"] == "h2h" else p["bet"]
+
+
+def near_misses(day):
+    if not day.get("near"):
+        return ""
+    items = "".join(f"<li><b>{escape(n['bet'])} {ba.fmt(n['price'])}</b> at "
+                    f"{escape(BOOK_NAMES.get(n['book'], n['book']))}<br>{escape(n['game'])}. "
+                    f"Passed because: {escape(n['why'])}.</li>" for n in day["near"])
+    return (f'<div class="near"><h2>Closest to a play</h2><p>These are not picks and '
+            f"don't count toward the record.</p><ul>{items}</ul></div>")
+
+
+def last_result(days):
+    """The newest graded play, as a stamp above today's."""
+    p = next((d["play"] for d in reversed(days[:-1]) if d["play"]), None)
+    if not p or not p["result"]:
+        return ""
+    return (f'<section class="last"><span class="stamp {p["result"]}">{p["result"]}</span>'
+            f"<p><b>Last play: {escape(p['bet'])} {ba.fmt(p['price'])}</b><br>{escape(p.get('score', ''))}</p></section>")
+
+
 def hero(day):
     p = day["play"]
     checked = f"Prices checked at {clock(datetime.fromisoformat(day['at']))} ET"
     if not p:
         return f"""<section class="play">
-  <h1 class="mid">No play today</h1>
+  <div><h1 class="mid">No play today</h1>{near_misses(day)}</div>
   <div class="slip"><p class="big">Pass</p>
     <p>We checked {day['games']} games and no price was good enough. Sitting out is free.</p>
     <p class="fine">{checked}</p></div>
 </section>"""
     start = ba.parse_time(p["commence"]).astimezone(ET)
     size = "short" if len(p["bet"]) <= 12 else "mid" if len(p["bet"]) <= 24 else "long"
-    bet = p["bet"][:-3] + " to win" if p["market"] == "h2h" else p["bet"]
+    bet = headline(p)
     need = 1 / ba.to_decimal(p["price"])
     text = f'<p class="text">{escape(p["text"])}</p>' if p["text"] else ""
     return f"""<section class="play">
@@ -146,9 +176,46 @@ def hero(day):
       <dt>Bet size</dt><dd>1 unit</dd>
       <dt>Skip it if</dt><dd>the price is worse than {ba.fmt(p['worst'])}</dd>
     </dl>
+    <p class="count" id="count" data-start="{p['commence']}" aria-live="off"></p>
+    <a class="save" href="pick.png" download="slimpickz-{day['date']}.png">Save the pick graphic</a>
     <p class="fine">{checked}</p>
   </div>
 </section>"""
+
+
+def chart(graded):
+    """Running profit in units, one step per graded play."""
+    if len(graded) < 2:
+        return '<p class="soon">The profit chart starts once two plays are graded.</p>'
+    pts, total = [["Start", 0.0]], 0.0
+    for d in graded:
+        total += units(d["play"])
+        pts.append([f"{day_name(d['date'])}: {d['play']['bet']}", round(total, 2)])
+    vals = [v for _, v in pts]
+    pad = (max(vals) - min(vals)) * 0.12 or 1
+    top, low = max(vals) + pad, min(vals) - pad
+
+    def x(i):
+        return i / (len(pts) - 1) * 100
+
+    def y(v):
+        return (top - v) / (top - low) * 100
+
+    line = " ".join(f"{x(i):.2f},{y(v):.2f}" for i, v in enumerate(vals))
+    data = escape(json.dumps([[t, v, round(x(i), 2), round(y(v), 2)] for i, (t, v) in enumerate(pts)]))
+    return f"""<h3>Profit over time, in units</h3>
+<div class="chart" id="chart" data-pts="{data}" role="img" aria-label="Profit over {len(graded)} plays, now {total:+.2f} units. Every result is in the table below.">
+<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+<line x1="0" x2="100" y1="{y(0):.2f}" y2="{y(0):.2f}" class="zero"/><polyline points="{line}"/></svg>
+<span class="even" style="top:{y(0):.2f}%">Even</span><i id="dot" style="left:100%;top:{y(total):.2f}%"></i>
+<p id="tip">Now {total:+.2f} units</p></div>"""
+
+
+def calculator(total):
+    return f"""<div class="calc"><label for="bet">If you bet this much on every play</label>
+<p><span class="money">$<input id="bet" type="number" min="1" max="100000" step="1" value="10" inputmode="decimal"></span>
+<output id="made" for="bet" data-units="{total:.4f}"></output></p>
+<small>Based on the posted prices. Past results don't tell you what happens next.</small></div>"""
 
 
 def record(days):
@@ -171,16 +238,25 @@ def record(days):
     if len(done) < 100:
         note += f" {len(done)} graded so far is too few to prove anything."
     return f"""<section class="record"><h2>{head}</h2><p>{note}</p>
+{chart([d for d in plays if d["play"]["result"]])}
+{calculator(total) if done else ""}
 <table><thead><tr><th>Date</th><th>Play</th><th>Result</th></tr></thead><tbody>{rows}</tbody></table></section>"""
 
 
 CSS = """
-:root{--pink:#f5bfcc;--ink:#1c2878;--paper:#fff;--loss:#b3122f;--win:#0a6348}
+:root{--green:#2bff6e;--ink:#12234f;--paper:#fff;--loss:#b3122f;--win:#0a6348}
 *{box-sizing:border-box;margin:0}
-body{background:var(--pink);color:var(--ink);font:500 1.0625rem/1.5 Archivo,Arial,sans-serif}
+body{background:var(--green);color:var(--ink);font:500 1.0625rem/1.5 Archivo,Arial,sans-serif}
 .wrap{max-width:76rem;margin:auto;padding:1.5rem clamp(1.1rem,4vw,3rem) 3rem}
-header{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
-.name{font:400 2.4rem/1 'League Gothic',Impact,sans-serif}
+header{display:flex;align-items:center;gap:clamp(.8rem,2vw,1.6rem)}
+header img{width:clamp(4.6rem,11vw,8rem);aspect-ratio:1;border-radius:50%;border:.3rem solid var(--ink);flex:none}
+.name{font:400 clamp(2.5rem,8.5vw,6rem)/1 Shrikhand,Impact,sans-serif}
+.date{margin-left:auto;font-weight:700;white-space:nowrap}
+.last{display:flex;align-items:center;gap:1.4rem;margin-top:1.8rem}
+.stamp{font:400 2.6rem/1 'League Gothic',Impact,sans-serif;text-transform:uppercase;padding:.3rem .9rem .2rem;border:.25rem solid;transform:rotate(-5deg);background:var(--paper)}
+.near{margin-top:3.5rem;max-width:36rem}.near ul{list-style:none;padding:0;margin-top:1rem}.near li{padding:.8rem 0;border-top:1px solid #12234f55}
+.count{font-weight:800;font-size:1.25rem;margin-top:1.2rem;font-variant-numeric:tabular-nums}
+.save{display:block;margin-top:1rem;background:var(--ink);color:#fff;font-weight:700;text-align:center;text-decoration:none;padding:.8rem}
 .play{display:grid;grid-template-columns:minmax(0,1fr) 19rem;gap:2rem clamp(2rem,5vw,5rem);align-items:start;padding:clamp(2rem,5vw,4rem) 0}
 h1{font:400 10rem/.88 'League Gothic',Impact,sans-serif;overflow-wrap:break-word;text-wrap:balance}
 h1.short{font-size:clamp(6.5rem,19vw,16rem)}h1.mid{font-size:clamp(5.5rem,14vw,12rem)}h1.long{font-size:clamp(4.2rem,10vw,8.5rem)}
@@ -192,20 +268,35 @@ h1.short{font-size:clamp(6.5rem,19vw,16rem)}h1.mid{font-size:clamp(5.5rem,14vw,1
 .book{font-weight:700;font-size:1.25rem;margin-top:.4rem}
 .big+p:not(.book){margin-top:1rem}
 dl{margin-top:1.4rem;border-top:2px solid}
-dt{font-size:.875rem;padding-top:.7rem}dd{font-weight:700;padding-bottom:.7rem;border-bottom:1px solid #1c287833}
+dt{font-size:.875rem;padding-top:.7rem}dd{font-weight:700;padding-bottom:.7rem;border-bottom:1px solid #12234f33}
 .fine{font-size:.875rem;margin-top:1.2rem}
-.record{border-top:2px solid;padding-top:1.5rem}
+.record{background:var(--paper);padding:clamp(1.2rem,3vw,2.2rem)}
 h2{font:400 3.2rem/1 'League Gothic',Impact,sans-serif;margin-bottom:.4rem}
+h3{font-size:1.0625rem;margin-top:1.8rem}
+.soon{margin-top:1rem}
+.chart{position:relative;height:14rem;margin:2.4rem .6rem 0 3rem;touch-action:pan-y}
+.chart svg{width:100%;height:100%;overflow:visible;display:block}
+.chart polyline{fill:none;stroke:var(--ink);stroke-width:2.5;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.zero{stroke:#12234f66;stroke-width:1;vector-effect:non-scaling-stroke}
+.even{position:absolute;right:100%;margin-right:.6rem;transform:translateY(-50%);font-size:.875rem}
+#dot{position:absolute;width:.8rem;height:.8rem;margin:-.4rem;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--paper);pointer-events:none}
+#tip{position:absolute;left:-3rem;right:-.6rem;bottom:calc(100% + .3rem);font-size:.9375rem;pointer-events:none}
+.calc{margin-top:1.8rem;border-top:2px solid;padding-top:1.2rem}
+.calc label{font-weight:700}.calc p{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1.2rem;margin:.5rem 0}
+.money{font:400 2.6rem/1 'League Gothic',Impact,sans-serif}
+.money input{font:inherit;color:inherit;width:3.6em;border:0;border-bottom:3px solid;background:none;border-radius:0;padding:0 .1em}
+.money input:focus-visible{outline:3px solid;outline-offset:3px}
+output{font-weight:700;font-size:1.25rem}
 table{width:100%;border-collapse:collapse;margin-top:1.2rem;font-variant-numeric:tabular-nums}
 th{text-align:left;font-size:.875rem;font-weight:500}
-th,td{padding:.6rem .8rem .6rem 0;border-bottom:1px solid #1c287844}
+th,td{padding:.6rem .8rem .6rem 0;border-bottom:1px solid #12234f44}
 th:last-child,td:last-child{text-align:right;padding-right:0;white-space:nowrap}
 td:first-child{white-space:nowrap}
 .win,.loss{font-weight:800}.win{color:var(--win)}.loss{color:var(--loss)}
 footer{margin-top:3rem;font-size:.9375rem;max-width:42rem}
 footer a{color:inherit}a:focus-visible{outline:3px solid;outline-offset:3px}
 .notice{background:var(--ink);color:#fff;padding:.7rem 1rem;margin-top:1rem;font-weight:700}
-@media(max-width:50rem){.play{grid-template-columns:1fr}.slip{max-width:21rem}}
+@media(max-width:50rem){header{flex-wrap:wrap}.date{width:100%;margin:0}.play{grid-template-columns:1fr}.slip{max-width:21rem}}
 """
 
 
@@ -215,13 +306,17 @@ def page(days, sample=False):
     p = day["play"]
     desc = f"{p['bet']} {ba.fmt(p['price'])}" if p else "No play today"
     banner = '<p class="notice">Sample page. The past results below are made up.</p>' if sample else ""
+    logo = graphic.logo_data()
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SlimPickz play of the day</title><meta name="description" content="{escape(desc)}">
+<meta property="og:title" content="SlimPickz play of the day"><meta property="og:description" content="{escape(desc)}">
+<meta property="og:image" content="{SITE}pick.png?d={day['date']}"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="{logo}">
 <style>{fonts}{CSS}</style></head><body><div class="wrap">
-<header><p class="name">SlimPickz</p><p>{day_name(day['date'])}</p></header>
+<header><img src="{logo}" alt="Slim"><p class="name">SlimPickz</p><p class="date">{day_name(day['date'])}</p></header>
 {banner}<p class="notice" id="old" hidden>Today's play isn't up yet. This is the last one we posted.</p>
-<main>{hero(day)}
+<main>{last_result(days)}{hero(day)}
 {record(days)}</main>
 <footer><p>One play a day at most, picked by comparing prices across sportsbooks. These are estimates, not guarantees,
 and most bettors lose money over time. Never bet what you can't lose. 21+ in North Carolina.
@@ -229,6 +324,34 @@ Gambling problem? Call <a href="tel:18004262537">1-800-GAMBLER</a>.</p></footer>
 </div><script>
 var today=new Date().toLocaleDateString("en-CA",{{timeZone:"America/New_York"}});
 if(today>"{day['date']}")document.getElementById("old").hidden=false;
+var c=document.getElementById("count");
+function tick(){{
+  var s=Math.floor((new Date(c.dataset.start)-Date.now())/1000);
+  if(s<=0){{c.textContent=s>-10800?"Game is on":"Result posts with the next update";return}}
+  var h=Math.floor(s/3600),m=Math.floor(s%3600/60);
+  c.textContent="Starts in "+(h?h+"h ":"")+m+"m "+(s%60)+"s";
+  setTimeout(tick,1000);
+}}
+if(c)tick();
+var ch=document.getElementById("chart");
+if(ch){{
+  var pts=JSON.parse(ch.dataset.pts),dot=document.getElementById("dot"),tip=document.getElementById("tip"),now=tip.textContent;
+  function show(p,t){{dot.style.left=p[2]+"%";dot.style.top=p[3]+"%";tip.textContent=t}}
+  function sign(v){{return (v<0?"-":"+")+Math.abs(v).toFixed(2)}}
+  ch.onpointermove=ch.onpointerdown=function(e){{
+    var b=ch.getBoundingClientRect(),i=Math.round((e.clientX-b.left)/b.width*(pts.length-1));
+    i=Math.max(0,Math.min(pts.length-1,i));show(pts[i],pts[i][0]+", "+sign(pts[i][1])+" units");
+  }};
+  ch.onpointerleave=function(){{show(pts[pts.length-1],now)}};
+}}
+var bet=document.getElementById("bet"),made=document.getElementById("made");
+function calc(){{
+  var b=parseFloat(bet.value);
+  if(!(b>0)){{made.textContent="Enter a bet size";return}}
+  var v=Math.round(b*made.dataset.units*100)/100;
+  made.textContent=v===0?"You'd be even":"You'd be "+(v>0?"up":"down")+" $"+Math.abs(v).toLocaleString("en-US",{{minimumFractionDigits:2,maximumFractionDigits:2}});
+}}
+if(bet){{bet.oninput=calc;calc()}}
 </script></body></html>"""
 
 
@@ -242,7 +365,7 @@ def sample_days():
     for i, x in enumerate(past):
         days.append({"date": (now - timedelta(days=len(past) - i)).date().isoformat(),
                      "at": now.isoformat(), "games": 40,
-                     "play": x and {**base, "bet": x[0], "price": x[1], "result": x[2]}})
+                     "play": x and {**base, "bet": x[0], "price": x[1], "result": x[2], "score": "Kings 68, Rams 74"}})
     tip = (now + timedelta(days=1)).replace(hour=19, minute=0, second=0, microsecond=0)
     days.append({"date": now.date().isoformat(), "at": now.isoformat(), "games": 75, "play": {
         **base, "market": "h2h", "bet": "Drake Bulldogs ML", "pick": "Drake Bulldogs", "price": -172,
@@ -265,15 +388,22 @@ def main():
         today = now.date().isoformat()
         # Once a play is posted it's locked, so a re-run can't swap it out.
         if not (days and days[-1]["date"] == today and days[-1]["play"]):
-            play, games = choose(ba.connect(":memory:"))
+            play, games, near = choose(ba.connect(":memory:"))
             days = [d for d in days if d["date"] != today]
-            days.append({"date": today, "at": now.isoformat(), "games": games, "play": play})
+            days.append({"date": today, "at": now.isoformat(), "games": games, "play": play, "near": near})
         with open(HISTORY, "w", encoding="utf-8") as f:
             json.dump(days, f, indent=1)
         print("Play:", days[-1]["play"]["bet"] if days[-1]["play"] else "none today")
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         f.write(page(days, sample))
+    p = days[-1]["play"]
+    info = {}
+    if p:
+        start = ba.parse_time(p["commence"]).astimezone(ET)
+        info = {"price": ba.fmt(p["price"]), "book": BOOK_NAMES.get(p["book"], p["book"]),
+                "game": f"{p['away']} at {p['home']}", "start": f"{start:%a} {clock(start)} ET"}
+    graphic.make(os.path.join(os.path.dirname(OUT), "pick.png"), day_name(days[-1]["date"]), headline(p), **info)
     print("Wrote", OUT)
 
 
