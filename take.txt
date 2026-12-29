@@ -1,0 +1,2 @@
+# Slim's take: type it on a new line below, then hit Run workflow in Actions.
+# It shows on that day's play. Lines that start with # don't show.

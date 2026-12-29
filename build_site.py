@@ -106,6 +106,16 @@ def settle(days):
                     p["score"] = f"{p['away']} {s[p['away']]:g}, {p['home']} {s[p['home']]:g}"
 
 
+def add_take(days):
+    """Put take.txt on today's page. A take left over from an earlier day is ignored."""
+    try:
+        with open(os.path.join(HERE, "take.txt"), encoding="utf-8-sig") as f:
+            text = " ".join(x.strip() for x in f if x.strip() and not x.lstrip().startswith("#"))
+    except FileNotFoundError:
+        return
+    days[-1]["take"] = "" if any(d.get("take") == text for d in days[:-1]) else text[:600]
+
+
 # ---------------------------------------------------------------- the page
 def units(p):
     return {"win": ba.to_decimal(p["price"]) - 1, "loss": -1.0}.get(p["result"], 0.0)
@@ -136,12 +146,19 @@ def near_misses(day):
             f"don't count toward the record.</p><ul>{items}</ul></div>")
 
 
+def slims_take(day):
+    if not day.get("take"):
+        return ""
+    return f'<figure class="take"><blockquote>{escape(day["take"])}</blockquote><figcaption>Slim</figcaption></figure>'
+
+
 def last_result(days):
     """The newest graded play, as a stamp above today's."""
     p = next((d["play"] for d in reversed(days[:-1]) if d["play"]), None)
     if not p or not p["result"]:
         return ""
-    return (f'<section class="last"><span class="stamp {p["result"]}">{p["result"]}</span>'
+    return (f'<section class="last"><button class="stamp {p["result"]}" id="stamp" data-key="{escape(p.get("commence", p["bet"]))}" '
+            f'aria-label="Last play: {p["result"]}. Press to react">{p["result"]}</button>'
             f"<p><b>Last play: {escape(p['bet'])} {ba.fmt(p['price'])}</b><br>{escape(p.get('score', ''))}</p></section>")
 
 
@@ -150,7 +167,7 @@ def hero(day):
     checked = f"Prices checked at {clock(datetime.fromisoformat(day['at']))} ET"
     if not p:
         return f"""<section class="play">
-  <div><h1 class="mid">No play today</h1>{near_misses(day)}</div>
+  <div><h1 class="mid">No play today</h1>{slims_take(day)}{near_misses(day)}</div>
   <div class="slip"><p class="big">Pass</p>
     <p>We checked {day['games']} games and no price was good enough. Sitting out is free.</p>
     <p class="fine">{checked}</p></div>
@@ -163,6 +180,7 @@ def hero(day):
     return f"""<section class="play">
   <div>
     <h1 class="{size}">{escape(bet)}</h1>
+    {slims_take(day)}
     {text}
     <p class="text">This price needs to win {need:.0%} of the time to break even. We make it {p['fair']:.0%},
     based on {p['books_compared']} other sportsbooks. It also beats the number at Pinnacle, the book pros watch most.</p>
@@ -222,7 +240,8 @@ def record(days):
     plays = [d for d in days if d["play"]]
     done = [d["play"] for d in plays if d["play"]["result"]]
     if not plays:
-        return ""
+        return """<section class="record"><h2>0-0, first play coming soon</h2>
+<p>Every play gets tracked here, win or lose. The profit chart and bet calculator show up after the first few results.</p></section>"""
     w, l, t = (sum(p["result"] == r for p in done) for r in ("win", "loss", "push"))
     total = sum(units(p) for p in done)
     head = (f"{w}-{l}" + (f"-{t}" if t else "") + f", {total:+.2f} units") if done else "No results yet"
@@ -254,6 +273,17 @@ header img{width:clamp(4.6rem,11vw,8rem);aspect-ratio:1;border-radius:50%;border
 .date{margin-left:auto;font-weight:700;white-space:nowrap}
 .last{display:flex;align-items:center;gap:1.4rem;margin-top:1.8rem}
 .stamp{font:400 2.6rem/1 'League Gothic',Impact,sans-serif;text-transform:uppercase;padding:.3rem .9rem .2rem;border:.25rem solid;transform:rotate(-5deg);background:var(--paper)}
+button.stamp{color:inherit;cursor:pointer}button.stamp.win{color:var(--win)}button.stamp.loss{color:var(--loss)}
+button.stamp:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
+.take{margin-top:1.8rem;max-width:34rem;background:var(--ink);color:#fff;padding:1.3rem 1.5rem}
+.take blockquote{font-size:1.3rem;font-weight:700;line-height:1.35}
+.take figcaption{font:400 1.7rem/1 Shrikhand,Impact,sans-serif;color:var(--green);margin-top:.7rem}
+.bit{position:fixed;top:-1rem;width:.6rem;height:1rem;z-index:9;pointer-events:none;animation:fall linear forwards}
+@keyframes fall{to{transform:translate(var(--x),105vh) rotate(var(--r))}}
+@media(prefers-reduced-motion:no-preference){.slip{animation:print 1.5s steps(16) .25s backwards}
+.stamp{animation:thump .35s ease-in 1.8s backwards}}
+@keyframes print{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
+@keyframes thump{from{transform:rotate(-5deg) scale(2.6);opacity:0}}
 .near{margin-top:3.5rem;max-width:36rem}.near ul{list-style:none;padding:0;margin-top:1rem}.near li{padding:.8rem 0;border-top:1px solid #12234f55}
 .count{font-weight:800;font-size:1.25rem;margin-top:1.2rem;font-variant-numeric:tabular-nums}
 .save{display:block;margin-top:1rem;background:var(--ink);color:#fff;font-weight:700;text-align:center;text-decoration:none;padding:.8rem}
@@ -333,6 +363,35 @@ function tick(){{
   setTimeout(tick,1000);
 }}
 if(c)tick();
+var st=document.getElementById("stamp"),calm=matchMedia("(prefers-reduced-motion:reduce)").matches;
+function confetti(){{
+  if(calm)return;
+  for(var i=0;i<70;i++){{
+    var b=document.createElement("i");b.className="bit";
+    b.style.cssText="left:"+Math.random()*100+"vw;background:"+["#12234f","#fff","#0a6348"][i%3]+";animation-duration:"+(1.8+Math.random()*1.8)+"s;animation-delay:"+Math.random()*.6+"s;--x:"+(Math.random()*160-80)+"px;--r:"+(Math.random()*1400-700)+"deg";
+    b.onanimationend=function(){{this.remove()}};document.body.appendChild(b);
+  }}
+}}
+function trombone(){{
+  var A=window.AudioContext||window.webkitAudioContext;if(!A)return;
+  var a=new A(),t=a.currentTime+.05;
+  [[311,.32],[294,.32],[277,.32],[262,1.1]].forEach(function(n,k){{
+    var o=a.createOscillator(),g=a.createGain(),f=a.createBiquadFilter();
+    o.type="sawtooth";f.type="lowpass";f.frequency.value=1100;o.frequency.setValueAtTime(n[0],t);
+    if(k==3)o.frequency.linearRampToValueAtTime(235,t+n[1]);
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.16,t+.04);g.gain.linearRampToValueAtTime(0,t+n[1]);
+    o.connect(f);f.connect(g);g.connect(a.destination);o.start(t);o.stop(t+n[1]);t+=n[1]+.03;
+  }});
+  setTimeout(function(){{a.close()}},3000);
+}}
+if(st){{
+  var won=st.classList.contains("win"),lost=st.classList.contains("loss");
+  st.onclick=function(){{if(won)confetti();if(lost)trombone()}};
+  if(won){{
+    var seen=false;try{{seen=localStorage.party==st.dataset.key;localStorage.party=st.dataset.key}}catch(e){{}}
+    if(!seen)setTimeout(confetti,2100);
+  }}
+}}
 var ch=document.getElementById("chart");
 if(ch){{
   var pts=JSON.parse(ch.dataset.pts),dot=document.getElementById("dot"),tip=document.getElementById("tip"),now=tip.textContent;
@@ -370,7 +429,8 @@ def sample_days():
     days.append({"date": now.date().isoformat(), "at": now.isoformat(), "games": 75, "play": {
         **base, "market": "h2h", "bet": "Drake Bulldogs ML", "pick": "Drake Bulldogs", "price": -172,
         "fair": .6456, "home": "Indiana St Sycamores", "away": "Drake Bulldogs",
-        "commence": tip.isoformat(), "result": None}})
+        "commence": tip.isoformat(), "result": None},
+        "take": "Sample take: this is where you talk your talk."})
     return days
 
 
@@ -391,6 +451,7 @@ def main():
             play, games, near = choose(ba.connect(":memory:"))
             days = [d for d in days if d["date"] != today]
             days.append({"date": today, "at": now.isoformat(), "games": games, "play": play, "near": near})
+        add_take(days)
         with open(HISTORY, "w", encoding="utf-8") as f:
             json.dump(days, f, indent=1)
         print("Play:", days[-1]["play"]["bet"] if days[-1]["play"] else "none today")
