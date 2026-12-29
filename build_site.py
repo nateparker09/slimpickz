@@ -3,6 +3,7 @@
 Picks the play of the day and builds the SlimPickz page.
 
   python build_site.py            real run (needs ODDS_API_KEY)
+  python build_site.py --no-odds  rebuild the page from saved plays, 0 credits
   python build_site.py --sample   sample page, no key needed
 
 Writes public/index.html and public/pick.png. Every play is saved in history.json, wins and losses.
@@ -443,15 +444,21 @@ def main():
         if os.path.exists(HISTORY):
             with open(HISTORY, encoding="utf-8") as f:
                 days = json.load(f)
-        settle(days)
         now = datetime.now(ET)
         today = now.date().isoformat()
+        no_odds = "--no-odds" in sys.argv
+        if no_odds and not days:
+            raise ba.AgentError("Nothing saved yet. Do a normal run first.")
+        if not no_odds:
+            settle(days)
         # Once a play is posted it's locked, so a re-run can't swap it out.
-        if not (days and days[-1]["date"] == today and days[-1]["play"]):
+        if not no_odds and not (days and days[-1]["date"] == today and days[-1]["play"]):
             play, games, near = choose(ba.connect(":memory:"))
             days = [d for d in days if d["date"] != today]
             days.append({"date": today, "at": now.isoformat(), "games": games, "play": play, "near": near})
-        add_take(days)
+        # A take written before today's check waits for it, so it can't land on yesterday's play.
+        if days[-1]["date"] == today:
+            add_take(days)
         with open(HISTORY, "w", encoding="utf-8") as f:
             json.dump(days, f, indent=1)
         print("Play:", days[-1]["play"]["bet"] if days[-1]["play"] else "none today")

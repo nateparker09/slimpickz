@@ -2,6 +2,9 @@ name: Play of the day
 on:
   schedule:
     - cron: "7 16 * * *"
+  push:                     # any change goes live by itself, with no odds check
+    branches: [main]
+    paths-ignore: [history.json]
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,11 +20,13 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
-      - run: python build_site.py
+      - run: python build_site.py ${{ github.event_name == 'push' && '--no-odds' || '' }}
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
