@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 import betagent as ba
 import graphic
+import injuries
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HISTORY = os.path.join(HERE, "history.json")
@@ -116,14 +117,26 @@ def settle(days):
                     p["score"] = f"{p['away']} {s[p['away']]:g}, {p['home']} {s[p['home']]:g}"
 
 
-def add_take(days):
-    """Put take.txt on today's page. A take left over from an earlier day is ignored."""
+def add_note(days, name):
+    """Put take.txt or news.txt on today's page. One left over from an earlier day is ignored."""
     try:
-        with open(os.path.join(HERE, "take.txt"), encoding="utf-8-sig") as f:
+        with open(os.path.join(HERE, name + ".txt"), encoding="utf-8-sig") as f:
             text = " ".join(x.strip() for x in f if x.strip() and not x.lstrip().startswith("#"))
     except FileNotFoundError:
         return
-    days[-1]["take"] = "" if any(d.get("take") == text for d in days[:-1]) else text[:600]
+    days[-1][name] = "" if any(d.get(name) == text for d in days[:-1]) else text[:1200]
+
+
+def add_injuries(day, now):
+    """Refresh the injury lists until the game starts, and remember who was listed first."""
+    p = day["play"]
+    if not p or ba.parse_time(p["commence"]) <= ba.now():
+        return
+    found = injuries.fetch(p["sport"], [p["away"], p["home"]])
+    if not found:
+        return
+    p.setdefault("listed", [x["name"] for t in found.values() for g in t.values() for x in g])
+    p["injuries"], p["injuries_at"] = found, now.isoformat()
 
 
 # ---------------------------------------------------------------- the page
@@ -181,10 +194,45 @@ def why(day):
             f"{n} bets passed every test. This one held up best when we used the lower of our two estimates.")))
     risk = f"It still loses about {round((1 - p['fair']) * 100)} times out of 100."
     if not p["text"]:
-        risk += " This pick is based on prices only, so check injuries and lineups before you bet."
+        risk += " The pick comes from prices only, so read the injury section before you bet."
     points.append(("What could go wrong", risk))
     items = "".join(f"<dt>{t}</dt><dd>{escape(d)}</dd>" for t, d in points)
     return f'<div class="why"><h2>Why this is the play</h2><dl>{items}</dl></div>'
+
+
+def players(day):
+    """Who's out and who might not play, for both teams."""
+    p, news = day["play"], day.get("news")
+    body = f'<p class="found"><b>What we found:</b> {escape(news)}</p>' if news else ""
+    lists = p.get("injuries")
+    if lists:
+        first = set(p.get("listed", []))
+
+        def show(group):
+            return ", ".join(f"<b>{escape(x['name'])}</b>" + (f" ({escape(x['info'])})" if x["info"] else "")
+                             + ("" if x["name"] in first else ' <mark>new</mark>') for x in group)
+
+        cols = ""
+        for team, g in lists.items():
+            cols += f"<div><h3>{escape(team)}</h3>"
+            cols += f"<p><span>Out</span>{show(g['out']) or 'Nobody listed'}</p>"
+            cols += f"<p><span>Might not play</span>{show(g['maybe']) or 'Nobody listed'}</p>"
+            if g["ir"]:
+                cols += (f"<details><summary>{len(g['ir'])} on injured reserve</summary>"
+                         f"<p>{show(g['ir'])}</p></details>")
+            cols += "</div>"
+        at = clock(datetime.fromisoformat(p["injuries_at"]))
+        body += (f'<div class="teams">{cols}</div><p class="fine">From ESPN at {at} ET. If a player isn\'t listed, '
+                 "ESPN has no injury on him. Some of these, like rest, can be from the last game. Books usually know this too, so it's often already in the price. "
+                 "Check again before the game.</p>")
+    elif not news:
+        college = "ncaa" in p["sport"]
+        body = ("<p>" + ("There's no free injury list for college teams, so we can't show one here."
+                         if college else "We couldn't load the injury list for this game.")
+                + ' Check <a href="https://www.covers.com/sport/basketball/ncaab/injuries">Covers</a> '
+                  "or the team's page before you bet.</p>").replace(
+                      "basketball/ncaab", "football/ncaaf" if "football" in p["sport"] else "basketball/ncaab")
+    return f'<div class="players"><h2>Who\'s out</h2>{body}</div>'
 
 
 def slims_take(day):
@@ -223,6 +271,7 @@ def hero(day):
     {slims_take(day)}
     {text}
     {why(day)}
+    {players(day)}
   </div>
   <div class="slip">
     <p class="big">{ba.fmt(p['price'])}</p>
@@ -324,6 +373,10 @@ button.stamp:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
 @keyframes print{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
 @keyframes thump{from{transform:rotate(-5deg) scale(2.6);opacity:0}}
 .why{margin-top:2.4rem;max-width:38rem}.why dl{border:0;margin-top:.6rem}.why dt{font-size:1.0625rem;font-weight:800;border-top:1px solid #12234f55;padding-top:.9rem}.why dd{font-weight:500;border:0;padding-bottom:.9rem}
+.players{margin-top:2.4rem;max-width:38rem}.players>p{margin-top:.6rem}.players a{color:inherit;font-weight:700}
+.teams{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem 2rem;margin-top:.4rem}.teams h3{margin-top:.6rem;border-bottom:2px solid;padding-bottom:.4rem}
+.teams p{margin-top:.7rem}.teams span{display:block;font-size:.875rem}.teams details{margin-top:.8rem}summary{cursor:pointer;font-weight:700}
+mark{background:var(--loss);color:#fff;font-size:.8rem;font-weight:700;padding:.05rem .35rem}
 .near{margin-top:3.5rem;max-width:36rem}.near ul{list-style:none;padding:0;margin-top:1rem}.near li{padding:.8rem 0;border-top:1px solid #12234f55}
 .count{font-weight:800;font-size:1.25rem;margin-top:1.2rem;font-variant-numeric:tabular-nums}
 .save{display:block;margin-top:1rem;background:var(--ink);color:#fff;font-weight:700;text-align:center;text-decoration:none;padding:.8rem}
@@ -366,7 +419,7 @@ td:first-child{white-space:nowrap}
 footer{margin-top:3rem;font-size:.9375rem;max-width:42rem}
 footer a{color:inherit}a:focus-visible{outline:3px solid;outline-offset:3px}
 .notice{background:var(--ink);color:#fff;padding:.7rem 1rem;margin-top:1rem;font-weight:700}
-@media(max-width:50rem){header{flex-wrap:wrap}.date{width:100%;margin:0}.play{grid-template-columns:1fr}.slip{max-width:21rem;width:100%;order:1}.play>div:first-child{display:contents}.play .why,.play .near{order:2;margin-top:0}.play .take,.play .text{margin-top:0}}
+@media(max-width:50rem){header{flex-wrap:wrap}.date{width:100%;margin:0}.play{grid-template-columns:1fr}.slip{max-width:21rem;width:100%;order:1}.play>div:first-child{display:contents}.teams{grid-template-columns:1fr}.play .why,.play .players,.play .near{order:2;margin-top:0}.play .take,.play .text{margin-top:0}}
 """
 
 
@@ -498,7 +551,9 @@ def main():
             days.append({"date": today, "at": now.isoformat(), "games": games, "play": play, "near": near})
         # A take written before today's check waits for it, so it can't land on yesterday's play.
         if days[-1]["date"] == today:
-            add_take(days)
+            add_note(days, "take")
+            add_note(days, "news")
+            add_injuries(days[-1], now)
         with open(HISTORY, "w", encoding="utf-8") as f:
             json.dump(days, f, indent=1)
         print("Play:", days[-1]["play"]["bet"] if days[-1]["play"] else "none today")

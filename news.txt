@@ -1,0 +1,2 @@
+# Injury or lineup notes for today's play. Type below this line and commit.
+# Lines that start with # don't show.

@@ -1,7 +1,8 @@
 name: Play of the day
 on:
   schedule:
-    - cron: "7 16 * * *"
+    - cron: "7 16 * * *"    # 11:07 AM ET: pick the play
+    - cron: "37 21 * * *"   # 4:37 PM ET: refresh injuries, no odds check
   push:                     # any change goes live by itself, with no odds check
     branches: [main]
     paths-ignore: [history.json]
@@ -26,7 +27,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
-      - run: python build_site.py ${{ github.event_name == 'push' && '--no-odds' || '' }}
+      - run: python build_site.py ${{ (github.event_name == 'push' || github.event.schedule == '37 21 * * *') && '--no-odds' || '' }}
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
