@@ -1,8 +1,31 @@
 [
  {
   "date": "2026-12-28",
-  "at": "2026-12-28T22:28:58.520083-05:00",
+  "at": "2026-12-28T22:44:03.419861-05:00",
   "games": 77,
-  "play": null
+  "play": null,
+  "near": [
+   {
+    "bet": "Rider Broncs +5.5",
+    "price": 100,
+    "book": "espnbet",
+    "game": "Quinnipiac Bobcats @ Rider Broncs",
+    "why": "edge is too small"
+   },
+   {
+    "bet": "Drake Bulldogs ML",
+    "price": -172,
+    "book": "fanduel",
+    "game": "Drake Bulldogs @ Indiana St Sycamores",
+    "why": "edge is too small"
+   },
+   {
+    "bet": "Utah Utes -11.5",
+    "price": -114,
+    "book": "fanduel",
+    "game": "Air Force Falcons @ Utah Utes",
+    "why": "no Pinnacle price to confirm it"
+   }
+  ]
  }
 ]
