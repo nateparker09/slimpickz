@@ -60,5 +60,36 @@
   ],
   "take": "",
   "news": ""
+ },
+ {
+  "date": "2026-12-30",
+  "at": "2026-12-30T11:34:05.123989-05:00",
+  "games": 56,
+  "play": null,
+  "near": [
+   {
+    "bet": "Davidson Wildcats ML",
+    "price": -160,
+    "book": "fanduel",
+    "game": "Davidson Wildcats @ Duquesne Dukes",
+    "why": "edge is too small"
+   },
+   {
+    "bet": "Saint Joseph's Hawks ML",
+    "price": -265,
+    "book": "fanduel",
+    "game": "Rhode Island Rams @ Saint Joseph's Hawks",
+    "why": "edge is too small"
+   },
+   {
+    "bet": "North Carolina Tar Heels ML",
+    "price": -205,
+    "book": "fanduel",
+    "game": "California Golden Bears @ North Carolina Tar Heels",
+    "why": "edge is too small"
+   }
+  ],
+  "take": "",
+  "news": ""
  }
 ]
