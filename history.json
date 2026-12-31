@@ -91,5 +91,36 @@
   ],
   "take": "",
   "news": ""
+ },
+ {
+  "date": "2026-12-31",
+  "at": "2026-12-31T10:59:51.807480-05:00",
+  "games": 63,
+  "play": null,
+  "near": [
+   {
+    "bet": "Lipscomb Bisons ML",
+    "price": -215,
+    "book": "fanduel",
+    "game": "West Georgia Wolves @ Lipscomb Bisons",
+    "why": "edge is too small"
+   },
+   {
+    "bet": "Over 167.5",
+    "price": 100,
+    "book": "espnbet",
+    "game": "CSU Northridge Matadors @ Sacramento St Hornets",
+    "why": "edge is too small"
+   },
+   {
+    "bet": "Tampa Bay Lightning +1.5",
+    "price": -260,
+    "book": "espnbet",
+    "game": "Montr\u00e9al Canadiens @ Tampa Bay Lightning",
+    "why": "edge is too small"
+   }
+  ],
+  "take": "",
+  "news": ""
  }
 ]
