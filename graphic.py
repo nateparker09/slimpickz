@@ -47,15 +47,18 @@ def draw_fit(d, text, name, box, biggest, fill, leading=1.0):
         d.text((x, y + i * size * leading), line, font=f, fill=fill)
 
 
-def make(path, date, headline, price="", book="", game="", start=""):
+def make(path, date, headline, price="", book="", game="", start="", lean=False):
     img = Image.new("RGB", (1080, 1350), GREEN)
     d = ImageDraw.Draw(img)
     draw_fit(d, "SlimPickz", "logo", (50, 20, 980, 230), 200, NAVY)
     me = photo().resize((520, 682), Image.LANCZOS)
     img.paste(me, (560, 270))
     d.text((55, 275), date, font=font("body", 36), fill=NAVY)
-    draw_fit(d, headline, "headline", (55, 330, 470, 570), 230, NAVY, 0.98)
+    draw_fit(d, headline, "headline", (55, 330, 470, 540 if lean else 570), 230, NAVY, 0.98)
     d.rectangle((0, 952, 1080, 1250), fill=NAVY)
+    if lean:
+        d.rectangle((0, 888, 1080, 952), fill=WHITE)
+        d.text((55, 899), "Lean of the day. Not an official play.", font=font("body", 36), fill=NAVY)
     if price:
         d.text((55, 970), price, font=font("headline", 250), fill=GREEN)
         left = 55 + font("headline", 250).getlength(price) + 50

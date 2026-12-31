@@ -67,7 +67,25 @@ def writeup(con, pick):
     return True, ""
 
 
+def posted(day):
+    """What's on the page that day: the official play, or the lean if there wasn't one."""
+    return day["play"] or day.get("lean")
+
+
+def entry(p, text="", **extra):
+    """The saved version of a bet."""
+    away, home = p["game"].split(" @ ", 1)
+    worst = worst_price(min(p["fair"], p["pinnacle_prob"]))
+    if ba.to_decimal(worst) > ba.to_decimal(p["price"]):
+        worst = p["price"]  # rounding can't make the posted price itself too bad to take
+    return {**{k: p[k] for k in ("event_id", "sport", "game", "commence", "market", "pick", "point", "bet",
+                                 "book", "price", "fair", "edge", "pinnacle_edge", "pinnacle_prob",
+                                 "books_compared", "next_best")},
+            "home": home, "away": away, "text": text, "result": None, "worst": worst, **extra}
+
+
 def choose(con):
+    """(play, lean, games checked, near misses)"""
     res = ba.todays_picks(con)
     for note in res["problems"]:
         print("Problem -", note)
@@ -83,24 +101,18 @@ def choose(con):
         if not ok:
             print("Research said skip:", p["bet"])
             continue
-        away, home = p["game"].split(" @ ", 1)
-        return {**{k: p[k] for k in ("event_id", "sport", "game", "commence", "market", "pick",
-                                     "point", "bet", "book", "price", "fair", "edge",
-                                     "pinnacle_edge", "pinnacle_prob", "books_compared",
-                                     "next_best")},
-                "cleared": len(strong),
-                "home": home, "away": away, "text": text, "result": None,
-                "worst": worst_price(min(p["fair"], p["pinnacle_prob"]))}, res["games"], []
+        return entry(p, text, cleared=len(strong)), None, res["games"], []
+    lean = next((e for e in res["confirmed"] if e["books_compared"] >= MIN_COMPARE), None)
     near = [{**{k: e[k] for k in ("bet", "price", "book", "game")}, "why": e["why_not"]}
             for e in thin + res["leans"] if not e["suspicious"]][:3]
-    return None, res["games"], near
+    return None, lean and entry(lean, lean=True), res["games"], near
 
 
 def settle(days):
     """Grade finished plays. The scores feed only goes back 3 days."""
     now = ba.now()
-    due = [d["play"] for d in days if d["play"] and not d["play"]["result"]
-           and timedelta(hours=2) < now - ba.parse_time(d["play"]["commence"]) < timedelta(days=3)]
+    due = [p for p in map(posted, days) if p and not p["result"]
+           and timedelta(hours=2) < now - ba.parse_time(p["commence"]) < timedelta(days=3)]
     for sport in {p["sport"] for p in due}:
         try:
             games, _ = ba.api_get(f"/sports/{sport}/scores/", daysFrom=3)
@@ -129,7 +141,7 @@ def add_note(days, name):
 
 def add_injuries(day, now):
     """Refresh the injury lists until the game starts, and remember who was listed first."""
-    p = day["play"]
+    p = posted(day)
     if not p or ba.parse_time(p["commence"]) <= ba.now():
         return
     found = injuries.fetch(p["sport"], [p["away"], p["home"]])
@@ -171,7 +183,7 @@ def near_misses(day):
 
 def why(day):
     """Plain-English case for the play, built only from the numbers that picked it."""
-    p = day["play"]
+    p = posted(day)
     book = BOOK_NAMES.get(p["book"], p["book"])
     need = 1 / ba.to_decimal(p["price"])
     points = []
@@ -187,6 +199,10 @@ def why(day):
     if p.get("pinnacle_prob"):
         points.append(("The sharp book agrees", f"Pinnacle, the book pros watch most, makes it {p['pinnacle_prob']:.1%} "
                        "on its own. That still beats the break-even number."))
+    if p.get("lean"):
+        points.append(("Why it's only a lean", f"We checked {day['games']} games and nothing passed our "
+                       f"{ba.MIN_EDGE:.0%} cutoff. This one came closest. An edge this small could just be our "
+                       "estimate being a little off."))
     if p.get("cleared"):
         n = p["cleared"]
         points.append(("Why this one", f"We checked {day['games']} games and " + (
@@ -197,12 +213,12 @@ def why(day):
         risk += " The pick comes from prices only, so read the injury section before you bet."
     points.append(("What could go wrong", risk))
     items = "".join(f"<dt>{t}</dt><dd>{escape(d)}</dd>" for t, d in points)
-    return f'<div class="why"><h2>Why this is the play</h2><dl>{items}</dl></div>'
+    return f'<div class="why"><h2>{"Why we lean this way" if p.get("lean") else "Why this is the play"}</h2><dl>{items}</dl></div>'
 
 
 def players(day):
     """Who's out and who might not play, for both teams."""
-    p, news = day["play"], day.get("news")
+    p, news = posted(day), day.get("news")
     body = f'<p class="found"><b>What we found:</b> {escape(news)}</p>' if news else ""
     lists = p.get("injuries")
     if lists:
@@ -243,16 +259,17 @@ def slims_take(day):
 
 def last_result(days):
     """The newest graded play, as a stamp above today's."""
-    p = next((d["play"] for d in reversed(days[:-1]) if d["play"]), None)
+    p = next((posted(d) for d in reversed(days[:-1]) if posted(d)), None)
     if not p or not p["result"]:
         return ""
+    kind = "lean" if p.get("lean") else "play"
     return (f'<section class="last"><button class="stamp {p["result"]}" id="stamp" data-key="{escape(p.get("commence", p["bet"]))}" '
-            f'aria-label="Last play: {p["result"]}. Press to react">{p["result"]}</button>'
-            f"<p><b>Last play: {escape(p['bet'])} {ba.fmt(p['price'])}</b><br>{escape(p.get('score', ''))}</p></section>")
+            f'aria-label="Last {kind}: {p["result"]}. Press to react">{p["result"]}</button>'
+            f"<p><b>Last {kind}: {escape(p['bet'])} {ba.fmt(p['price'])}</b><br>{escape(p.get('score', ''))}</p></section>")
 
 
 def hero(day):
-    p = day["play"]
+    p = posted(day)
     checked = f"Prices checked at {clock(datetime.fromisoformat(day['at']))} ET"
     if not p:
         return f"""<section class="play">
@@ -268,6 +285,7 @@ def hero(day):
     return f"""<section class="play">
   <div>
     <h1 class="{size}">{escape(bet)}</h1>
+    {'<p class="lean"><b>Lean of the day.</b> Not an official play.</p>' if p.get("lean") else ""}
     {slims_take(day)}
     {text}
     {why(day)}
@@ -279,7 +297,7 @@ def hero(day):
     <dl>
       <dt>Game</dt><dd>{escape(p['away'])} at {escape(p['home'])}</dd>
       <dt>Starts</dt><dd>{start:%a} {clock(start)} ET</dd>
-      <dt>Bet size</dt><dd>1 unit</dd>
+      <dt>Bet size</dt><dd>{"No official bet, tracked at 1 unit" if p.get("lean") else "1 unit"}</dd>
       <dt>Skip it if</dt><dd>the price is worse than {ba.fmt(p['worst'])}</dd>
     </dl>
     <p class="count" id="count" data-start="{p['commence']}" aria-live="off"></p>
@@ -324,30 +342,48 @@ def calculator(total):
 <small>Based on the posted prices. Past results don't tell you what happens next.</small></div>"""
 
 
-def record(days):
-    plays = [d for d in days if d["play"]]
-    done = [d["play"] for d in plays if d["play"]["result"]]
-    if not plays:
-        return """<section class="record"><h2>0-0, first play coming soon</h2>
-<p>Every play gets tracked here, win or lose. The profit chart and bet calculator show up after the first few results.</p></section>"""
-    w, l, t = (sum(p["result"] == r for p in done) for r in ("win", "loss", "push"))
-    total = sum(units(p) for p in done)
-    head = (f"{w}-{l}" + (f"-{t}" if t else "") + f", {total:+.2f} units") if done else "No results yet"
+def rows_for(days):
     rows = ""
-    for d in reversed(plays[-60:]):
-        p = d["play"]
+    for d in reversed(days[-60:]):
+        p = posted(d)
         res = p["result"]
         shown = f"{res.capitalize()} {units(p):+.2f}" if res in ("win", "loss") else (res or "pending").capitalize()
         where = f" ({escape(p['game'])})" if p["market"] == "totals" else ""
         rows += (f"<tr><td>{day_name(d['date'])}</td><td>{escape(p['bet'])} {ba.fmt(p['price'])}{where}</td>"
                  f'<td class="{res or "pending"}">{shown}</td></tr>')
+    return rows
+
+
+def tally(done):
+    w, l, t = (sum(p["result"] == r for p in done) for r in ("win", "loss", "push"))
+    return f"{w}-{l}" + (f"-{t}" if t else "") + f", {sum(units(p) for p in done):+.2f} units"
+
+
+def lean_record(days):
+    leans = [d for d in days if not d["play"] and d.get("lean")]
+    if not leans:
+        return ""
+    done = [d["lean"] for d in leans if d["lean"]["result"]]
+    return f"""<section class="record leans"><h2>Leans: {tally(done) if done else "no results yet"}</h2>
+<p>Kept separate. These don't count toward the official record.</p>
+<table><thead><tr><th>Date</th><th>Lean</th><th>Result</th></tr></thead><tbody>{rows_for(leans)}</tbody></table></section>"""
+
+
+def record(days):
+    plays = [d for d in days if d["play"]]
+    done = [d["play"] for d in plays if d["play"]["result"]]
+    if not plays:
+        return """<section class="record"><h2>0-0, first official play coming soon</h2>
+<p>Every play gets tracked here, win or lose. The profit chart and bet calculator show up after the first few results.</p></section>"""
+    total = sum(units(p) for p in done)
+    head = tally(done) if done else "No results yet"
     note = "Every play gets posted here, win or lose."
     if len(done) < 100:
         note += f" {len(done)} graded so far is too few to prove anything."
     return f"""<section class="record"><h2>{head}</h2><p>{note}</p>
 {chart([d for d in plays if d["play"]["result"]])}
 {calculator(total) if done else ""}
-<table><thead><tr><th>Date</th><th>Play</th><th>Result</th></tr></thead><tbody>{rows}</tbody></table></section>"""
+<table><thead><tr><th>Date</th><th>Play</th><th>Result</th></tr></thead><tbody>{rows_for(plays)}</tbody></table></section>"""
 
 
 CSS = """
@@ -377,6 +413,7 @@ button.stamp:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
 .teams{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem 2rem;margin-top:.4rem}.teams h3{margin-top:.6rem;border-bottom:2px solid;padding-bottom:.4rem}
 .teams p{margin-top:.7rem}.teams span{display:block;font-size:.875rem}.teams details{margin-top:.8rem}summary{cursor:pointer;font-weight:700}
 mark{background:var(--loss);color:#fff;font-size:.8rem;font-weight:700;padding:.05rem .35rem}
+.lean{background:var(--paper);display:inline-block;padding:.5rem .9rem;margin-top:1.4rem}.leans{margin-top:1.5rem}
 .near{margin-top:3.5rem;max-width:36rem}.near ul{list-style:none;padding:0;margin-top:1rem}.near li{padding:.8rem 0;border-top:1px solid #12234f55}
 .count{font-weight:800;font-size:1.25rem;margin-top:1.2rem;font-variant-numeric:tabular-nums}
 .save{display:block;margin-top:1rem;background:var(--ink);color:#fff;font-weight:700;text-align:center;text-decoration:none;padding:.8rem}
@@ -419,15 +456,15 @@ td:first-child{white-space:nowrap}
 footer{margin-top:3rem;font-size:.9375rem;max-width:42rem}
 footer a{color:inherit}a:focus-visible{outline:3px solid;outline-offset:3px}
 .notice{background:var(--ink);color:#fff;padding:.7rem 1rem;margin-top:1rem;font-weight:700}
-@media(max-width:50rem){header{flex-wrap:wrap}.date{width:100%;margin:0}.play{grid-template-columns:1fr}.slip{max-width:21rem;width:100%;order:1}.play>div:first-child{display:contents}.teams{grid-template-columns:1fr}.play .why,.play .players,.play .near{order:2;margin-top:0}.play .take,.play .text{margin-top:0}}
+@media(max-width:50rem){header{flex-wrap:wrap}.date{width:100%;margin:0}.play{grid-template-columns:1fr}.slip{max-width:21rem;width:100%;order:1}.play>div:first-child{display:contents}.teams{grid-template-columns:1fr}.play .why,.play .players,.play .near{order:2;margin-top:0}.play .take,.play .text,.play .lean{margin-top:0}}
 """
 
 
 def page(days, sample=False):
     day = days[-1]
     fonts = open(os.path.join(HERE, "fonts.css"), encoding="utf-8").read()
-    p = day["play"]
-    desc = f"{p['bet']} {ba.fmt(p['price'])}" if p else "No play today"
+    p = posted(day)
+    desc = ("Lean: " if p.get("lean") else "") + f"{p['bet']} {ba.fmt(p['price'])}" if p else "No play today"
     banner = '<p class="notice">Sample page. The past results below are made up.</p>' if sample else ""
     logo = graphic.logo_data()
     return f"""<!DOCTYPE html>
@@ -440,7 +477,7 @@ def page(days, sample=False):
 <header><img src="{logo}" alt="Slim"><p class="name">SlimPickz</p><p class="date">{day_name(day['date'])}</p></header>
 {banner}<p class="notice" id="old" hidden>Today's play isn't up yet. This is the last one we posted.</p>
 <main>{last_result(days)}{hero(day)}
-{record(days)}</main>
+{record(days)}{lean_record(days)}</main>
 <footer><p>One play a day at most, picked by comparing prices across sportsbooks. These are estimates, not guarantees,
 and most bettors lose money over time. Never bet what you can't lose. 21+ in North Carolina.
 Gambling problem? Call <a href="tel:18004262537">1-800-GAMBLER</a>.</p></footer>
@@ -545,10 +582,11 @@ def main():
         if not no_odds:
             settle(days)
         # Once a play is posted it's locked, so a re-run can't swap it out.
-        if not no_odds and not (days and days[-1]["date"] == today and days[-1]["play"]):
-            play, games, near = choose(ba.connect(":memory:"))
+        if not no_odds and not (days and days[-1]["date"] == today and posted(days[-1])):
+            play, lean, games, near = choose(ba.connect(":memory:"))
             days = [d for d in days if d["date"] != today]
-            days.append({"date": today, "at": now.isoformat(), "games": games, "play": play, "near": near})
+            days.append({"date": today, "at": now.isoformat(), "games": games, "play": play,
+                         "lean": lean, "near": near})
         # A take written before today's check waits for it, so it can't land on yesterday's play.
         if days[-1]["date"] == today:
             add_note(days, "take")
@@ -556,16 +594,17 @@ def main():
             add_injuries(days[-1], now)
         with open(HISTORY, "w", encoding="utf-8") as f:
             json.dump(days, f, indent=1)
-        print("Play:", days[-1]["play"]["bet"] if days[-1]["play"] else "none today")
+        p = posted(days[-1])
+        print("Lean:" if p and p.get("lean") else "Play:", p["bet"] if p else "none today")
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         f.write(page(days, sample))
-    p = days[-1]["play"]
+    p = posted(days[-1])
     info = {}
     if p:
         start = ba.parse_time(p["commence"]).astimezone(ET)
         info = {"price": ba.fmt(p["price"]), "book": BOOK_NAMES.get(p["book"], p["book"]),
-                "game": f"{p['away']} at {p['home']}", "start": f"{start:%a} {clock(start)} ET"}
+                "game": f"{p['away']} at {p['home']}", "start": f"{start:%a} {clock(start)} ET", "lean": bool(p.get("lean"))}
     graphic.make(os.path.join(os.path.dirname(OUT), "pick.png"), day_name(days[-1]["date"]), headline(p), **info)
     print("Wrote", OUT)
 

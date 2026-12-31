@@ -35,7 +35,8 @@ KELLY_FRACTION = 0.25            # quarter Kelly
 MAX_BET_PCT = 0.02               # never more than 2% of bankroll on one bet
 MAX_DAILY_PCT = 0.06             # never more than 6% staked in one day
 STOP_LOSS_PCT = 0.25             # stakes go to $0 once down 25% overall
-MAX_ODDS = 300                   # skip prices beyond +300 / -300
+MAX_ODDS = 300                   # skip longshots past +300
+MAX_FAVORITE = -150              # skip favorites pricier than this ($100 wins at least $67)
 MIN_BOOKS = 3                    # books needed to trust a fair price
 STALE_MINUTES = 20               # skip lines not updated recently
 CACHE_MINUTES = 10               # reuse odds this long to save API credits
@@ -283,14 +284,21 @@ def find_edges(events, min_edge=MIN_EDGE):
                 if not fair:
                     continue
                 for pick, (price, point) in books[book].items():
-                    if pick not in fair or abs(price) > MAX_ODDS:
+                    if pick not in fair or price > MAX_ODDS or price < MAX_FAVORITE:
                         continue
                     edge = fair[pick] * to_decimal(price) - 1
-                    if edge >= min_edge and (not best or edge > best["edge"]):
+                    if edge >= min_edge:
                         pin = None
                         if book != "pinnacle" and pick in books.get("pinnacle", {}):
                             ps = books["pinnacle"]
                             pin = dict(zip(ps, devig([v[0] for v in ps.values()])))[pick]
+                        # Rank by the lower edge. Bets Pinnacle can't confirm, and
+                        # ones too good to be true, only win if there's nothing else.
+                        unsure = pin is None or edge > SUSPICIOUS_EDGE
+                        score = (not unsure, edge if unsure else min(edge, pin * to_decimal(price) - 1))
+                        if best and score <= best_score:
+                            continue
+                        best_score = score
                         others = sorted(((books[b][pick][0], b) for b in MY_BOOKS
                                          if b != book and pick in books.get(b, {})),
                                         key=lambda x: -to_decimal(x[0]))
@@ -340,8 +348,12 @@ def split_picks(con, edges):
     picks = [e for e in edges if e["edge"] >= MIN_EDGE and not e["suspicious"]
              and (e["pinnacle_edge"] or 0) > 0 and "AGAINST" not in e["sharp_move"]][:MAX_PICKS]
     leans = [e for e in edges if e not in picks][:MAX_PICKS]
+    # Not good enough for a play, but still ahead of both the market and Pinnacle.
+    confirmed = sorted((e for e in edges if e not in picks and not e["suspicious"] and e["edge"] > 0
+                        and (e["pinnacle_edge"] or 0) > 0 and "AGAINST" not in e["sharp_move"]),
+                       key=lambda e: -min(e["edge"], e["pinnacle_edge"]))[:MAX_PICKS]
     res = add_stakes(con, picks)
-    for e in leans:
+    for e in leans + confirmed:
         e["stake"] = 0.0
         e["why_not"] = ("edge is too good, probably a stale or wrong line" if e["suspicious"]
                         else "Pinnacle moved against it" if "AGAINST" in e["sharp_move"]
@@ -350,7 +362,7 @@ def split_picks(con, edges):
                         else "edge is too small" if e["edge"] < MIN_EDGE
                         else f"already have {MAX_PICKS} better picks")
     return {"bankroll": res["bankroll"], "stop_loss_hit": res["stop_loss_hit"],
-            "picks": picks, "leans": leans}
+            "picks": picks, "leans": leans, "confirmed": confirmed}
 
 
 def todays_picks(con):
