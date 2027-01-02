@@ -132,5 +132,60 @@
   "near": [],
   "take": "",
   "news": ""
+ },
+ {
+  "date": "2027-01-02",
+  "at": "2027-01-02T10:48:08.923675-05:00",
+  "games": 168,
+  "play": null,
+  "lean": {
+   "event_id": "7a458551d438c3392eb4856f87f04665",
+   "sport": "basketball_ncaab",
+   "game": "Southern Jaguars @ Texas Southern Tigers",
+   "commence": "2027-01-02T22:00:00Z",
+   "market": "spreads",
+   "pick": "Texas Southern Tigers",
+   "point": -3.5,
+   "bet": "Texas Southern Tigers -3.5",
+   "book": "espnbet",
+   "price": 100,
+   "fair": 0.5077,
+   "edge": 0.0154,
+   "pinnacle_edge": 0.0094,
+   "pinnacle_prob": 0.5047,
+   "books_compared": 7,
+   "next_best": "-114 at draftkings",
+   "home": "Texas Southern Tigers",
+   "away": "Southern Jaguars",
+   "text": "",
+   "result": null,
+   "worst": -100,
+   "lean": true
+  },
+  "near": [
+   {
+    "bet": "Texas Southern Tigers -3.5",
+    "price": 100,
+    "book": "espnbet",
+    "game": "Southern Jaguars @ Texas Southern Tigers",
+    "why": "edge is too small"
+   },
+   {
+    "bet": "Bowling Green Falcons ML",
+    "price": 100,
+    "book": "espnbet",
+    "game": "Ohio Bobcats @ Bowling Green Falcons",
+    "why": "doesn't beat Pinnacle's price"
+   },
+   {
+    "bet": "Under 6.5",
+    "price": -108,
+    "book": "draftkings",
+    "game": "New Jersey Devils @ Los Angeles Kings",
+    "why": "edge is too small"
+   }
+  ],
+  "take": "",
+  "news": ""
  }
 ]
